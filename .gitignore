@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.pth
+.env
+venv/
+node_modules/
