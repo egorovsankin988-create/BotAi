@@ -15,9 +15,11 @@ Then use ngrok to expose:
 """
 
 import os
+import io
 import json
 import time
 import random
+import base64
 import numpy as np
 from collections import deque
 from flask import Flask, request, jsonify
@@ -37,7 +39,8 @@ except ImportError:
 
 STATE_SIZE = 20
 ACTION_SIZE = 8
-SAVE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dqn_weights.pth")
+# /app persists on Railway - old deployment already saved here
+SAVE_PATH = os.environ.get("WEIGHTS_PATH", "/app/dqn_weights.pth")
 MEMORY_SIZE = 50000
 BATCH_SIZE = 64
 GAMMA = 0.95           # discount factor
@@ -308,6 +311,49 @@ def force_save():
     """Force save weights"""
     agent.save()
     return jsonify({"ok": True, "path": SAVE_PATH})
+
+
+@app.route("/weights/download", methods=["GET"])
+def download_weights():
+    """Download weights as base64 string - save this locally!"""
+    if not HAS_TORCH:
+        return jsonify({"error": "no torch"}), 400
+    try:
+        agent.save()
+        with open(SAVE_PATH, "rb") as f:
+            data = base64.b64encode(f.read()).decode("utf-8")
+        return jsonify({
+            "ok": True,
+            "weights_b64": data,
+            "train_steps": agent.train_steps,
+            "epsilon": agent.epsilon,
+            "size_kb": round(len(data) * 0.75 / 1024, 1)
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/weights/upload", methods=["POST"])
+def upload_weights():
+    """Upload previously saved weights (base64) to restore brain after restart"""
+    if not HAS_TORCH:
+        return jsonify({"error": "no torch"}), 400
+    try:
+        data = request.get_json(force=True)
+        b64 = data.get("weights_b64", "")
+        if not b64:
+            return jsonify({"error": "no weights_b64"}), 400
+        raw = base64.b64decode(b64)
+        with open(SAVE_PATH, "wb") as f:
+            f.write(raw)
+        agent._load()
+        return jsonify({
+            "ok": True,
+            "train_steps": agent.train_steps,
+            "epsilon": agent.epsilon
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 
 if __name__ == "__main__":
